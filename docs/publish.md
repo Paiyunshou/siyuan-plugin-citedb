@@ -21,7 +21,10 @@
 - [ ] `python3 tools/pack.py`：打包并按集市规则预检，生成 `package.zip`
 - [ ] 看一眼 `package.zip` 包根（`README.md` / `plugin.json` / `index.js` 在顶层的同一个目录里，路径用正斜杠）
 - [ ] `package.zip` 不进 git（`.gitignore` 已排除 `*.zip`）
-- [ ] 在真实思源里回归一遍：三档正文标记来回切、法规尾注圈号与双链、刷新参考文献后文末与正文编号一致
+- [ ] 在真实思源里回归一遍（三条联调脚本，各自建临时文档、跑完自删）：
+  - [ ] `node tools/test-live-style.js`：三档正文标记来回切 + 法规尾注
+  - [ ] `node tools/test-live-bib.js`：刷新参考文献后文末与正文编号一致、双链、连刷不重复
+  - [ ] 手工看一眼渲染：`getBlockDOM` 里 `<sup>` 是否保留、圈号是否能跳
 - [ ] `tools/deploy.py` 同步到正在跑的思源，确认「已下载」里版本号变新且能启用
 
 ## 三、发版（tagname 必须 `v` + 版本号）
