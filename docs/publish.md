@@ -1,8 +1,9 @@
 # 上架思源集市 · 操作清单
 
 对照 2026-11 的 `siyuan-note/bazaar` 规则（`README.zh-CN.md` + `rules/*.go`）。
+首次上架已完成（PR siyuan-note/bazaar#2596，2026-11-27 合并进集市索引），下面每次发版照着勾一遍。
 
-## 一、仓库自身要满足的（已完成，pack.py 会复核）
+## 一、仓库自身要满足的（一次性，pack.py 会复核）
 
 - [x] 包根有 `README.md`、`plugin.json`、`index.js`（大小写敏感）
 - [x] `plugin.json` 的 `url` 正好是 `https://github.com/Paiyunshou/siyuan-plugin-citedb`
@@ -11,39 +12,34 @@
 - [x] `icon.png` 160×160、1.8KB（≤64KB）；`preview.png` 1024×768、105KB（≤512KB）
 - [x] 三处版本号一致：`plugin.json` / `package.json` / `index.js` 的 `VERSION`
 
-## 二、本地要跑的
+## 二、每次发版前本地跑（全绿才往下走）
 
-```bash
-npm run check          # 语法 + 40 项单测
-python3 tools/pack.py  # 打包并按集市规则预检（生成 package.zip）
-```
-
-`package.zip` 只在 Release 用，不进 git（`.gitignore` 已排除 `*.zip`）。
+- [ ] 改版本号：`plugin.json`、`package.json`、`index.js` 的 `VERSION` 三处同步
+- [ ] `CHANGELOG.md` 顶部加一条（版本号 + 变更点，一条一个版本）
+- [ ] 交接信息用英文，不加中文提交说明
+- [ ] `npm run check`：语法检查 + 40 项单测全通过
+- [ ] `python3 tools/pack.py`：打包并按集市规则预检，生成 `package.zip`
+- [ ] 看一眼 `package.zip` 包根（`README.md` / `plugin.json` / `index.js` 在顶层的同一个目录里，路径用正斜杠）
+- [ ] `package.zip` 不进 git（`.gitignore` 已排除 `*.zip`）
+- [ ] 在真实思源里回归一遍：三档正文标记来回切、法规尾注圈号与双链、刷新参考文献后文末与正文编号一致
+- [ ] `tools/deploy.py` 同步到正在跑的思源，确认「已下载」里版本号变新且能启用
 
 ## 三、发版（tagname 必须 `v` + 版本号）
 
-```bash
-git add -A
-git commit -m "release: 1.0.0 上架集市"
-git push origin main
-git tag v1.0.0
-git push origin v1.0.0
-```
+- [ ] `git add -A && git commit -m "release: <版本> ..."`（英文摘要）
+- [ ] `git push origin main`
+- [ ] `git tag v<版本> && git push origin v<版本>`
+- [ ] 等 Actions 跑完：校验 tag 与两处版本号一致 → 单测 → 打包 → 检查图片体积 → 建 Release 并附 `package.zip`
+- [ ] 在 https://github.com/Paiyunshou/siyuan-plugin-citedb/releases 确认 `v<版本>` 下**有** `package.zip` 资产（没有它集市 PR Check 必挂）
 
-推 tag 后 `.github/workflows/release.yml` 会：
-校验 tag 与两处版本号一致 → 跑单测 → 打包（包根结构，正斜杠）→ 检查图片体积 → 创建 Release 并附 `package.zip`。
+## 四、首次提交集市 PR（已完成的存档，新版本不用再做）
 
-发布完成后在 https://github.com/Paiyunshou/siyuan-plugin-citedb/releases 确认 `v1.0.0` 下确实有 `package.zip` 资产——**没有它 PR Check 必挂**。
+- [x] Fork `siyuan-note/bazaar`，在 `plugins.txt` 末尾追加一行（LF，一个 PR 只加一个包）：`Paiyunshou/siyuan-plugin-citedb`
+- [x] 分支名 `add-plugin-siyuan-plugin-citedb`，提交信息 `Add Paiyunshou/siyuan-plugin-citedb`
+- [x] PR 到 `siyuan-note/bazaar:main`，标题同提交信息，正文写明插件信息 / 功能简介 / 自查清单
+- [x] PR Check 全绿后由维护者合并（#2596 于 2026-11-27 合并，索引同步收录）
 
-## 四、提交集市 PR
-
-1. Fork `siyuan-note/bazaar`（若已 fork，先同步 main）
-2. 在 `plugins.txt` **末尾追加一行**（保持 LF，一个 PR 只加一个包）：
-   ```
-   Paiyunshou/siyuan-plugin-citedb
-   ```
-3. 分支名 `add-plugin-siyuan-plugin-citedb`，提交信息 `Add Paiyunshou/siyuan-plugin-citedb`
-4. 开 PR 到 `siyuan-note/bazaar:main`，标题同提交信息，正文用下面这段
+PR 正文模板（下次换包或重提时用）：
 
 ```markdown
 ## 插件信息
@@ -69,8 +65,9 @@ git push origin v1.0.0
 仓库：https://github.com/Paiyunshou/siyuan-plugin-citedb
 ```
 
-## 五、上架之后
+## 五、上架之后每次发版
 
-- 新版本**不用再提 PR**：改版本号 → 推 tag → Release 里换新 `package.zip`，集市索引 1–3 小时自动更新
-- 若长时间没更新，看 bazaar 带 `stage-fail` 标签的 issue（常见原因：`version` 没提升）
-- 用户端需要重启一次思源以刷新集市索引缓存
+- [ ] 不发 PR：改版本号 → 推 tag → Release 里换新 `package.zip`
+- [ ] 等 1–3 小时集市索引自动更新，再重启思源刷新集市缓存
+- [ ] 重启后到「设置 → 集市」搜「引注 CiteDB」，确认显示的是新版本号
+- [ ] 长时间没更新就看 bazaar 带 `stage-fail` 标签的 issue（常见原因：`version` 没提升）
