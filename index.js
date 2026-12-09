@@ -4,7 +4,7 @@
  */
 const siyuan = require("siyuan");
 
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 const SCHEMA = 2;
 const DATA_FILE = "citedb.json";
 const ATTR_REFS = "custom-citedb-refs";
@@ -275,6 +275,13 @@ function avRows(view, map) {
 function avColumns(view) {
   return ((view && view.columns) || []).map(function (c) {
     return { id: c.id, name: c.name, type: c.type };
+  });
+}
+
+/** avKeys() 的返回（key 对象）→ guessMap 要的列形状 */
+function colsOf(keys) {
+  return (keys || []).map(function (k) {
+    return { id: k.id, name: k.name, type: k.type };
   });
 }
 
@@ -1157,15 +1164,21 @@ class CiteDB extends siyuan.Plugin {
       out.stale = roles.filter(function (r) {
         return map[r] && !ids[map[r]];
       });
-      const view = (await this.api("/api/av/renderAttributeView", { id: avID, pageSize: 1000, page: 1 })).view;
-      const g = guessMap(avColumns(view));
+      /* 行数直接读库文件，不走 renderAttributeView：库很大或正被前端渲染时那个接口会超时/报错，
+         体检反而误报「打不开」。列已经从 avKeys 拿到了，够用。 */
+      const g = guessMap(colsOf(keys));
       out.missing = roles.filter(function (r) {
         return !map[r] || out.stale.indexOf(r) >= 0;
       });
       out.fixable = out.missing.filter(function (r) {
         return !!g[r];
       });
-      out.rows = avRows(view, map).length;
+      const json = await this.fileJson("/data/storage/av/" + avID + ".json");
+      let rows = 0;
+      const pk = map.title && (json.keyValues || []).filter(function (k) { return k.key.id === map.title; })[0];
+      if (pk) rows = (pk.values || []).length;
+      else (json.keyValues || []).forEach(function (k) { rows = Math.max(rows, (k.values || []).length); });
+      out.rows = rows;
       out.ok = true;
     } catch (e) {
       out.error = (e && e.message) || String(e);
@@ -1183,8 +1196,7 @@ class CiteDB extends siyuan.Plugin {
     keys.forEach(function (k) {
       ids[k.id] = 1;
     });
-    const view = (await this.api("/api/av/renderAttributeView", { id: avID, pageSize: 1, page: 1 })).view;
-    const g = guessMap(avColumns(view));
+    const g = guessMap(colsOf(keys));
     const roles = s.kind === "law" ? LAW_ROLES : PAPER_ROLES;
     const map = {};
     let fixed = 0;
