@@ -55,10 +55,12 @@ Module._load = function (request) {
         const r = await call(p, d);
         return r;
       },
+      config: { api: { token: TOKEN } },
     };
   }
   return origLoad.apply(this, arguments);
 };
+global.location = { origin: BASE };
 global.document = { getElementById: () => null, createElement: () => ({ style: {}, appendChild() {}, addEventListener() {} }), body: { appendChild() {} } };
 
 const CiteDB = require(require("path").join(__dirname, "..", "index.js"));

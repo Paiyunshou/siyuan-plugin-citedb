@@ -4,7 +4,7 @@
  */
 const siyuan = require("siyuan");
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const SCHEMA = 2;
 const DATA_FILE = "citedb.json";
 const ATTR_REFS = "custom-citedb-refs";
@@ -42,6 +42,62 @@ const MINIMAL_LAW = [
   ["效力", "select"],
 ];
 const LAW_COL_ROLE = { 法规名称: "title", 文号: "wenhao" };
+
+/* 示例数据：装完/新建库后点一下就能看到引注长什么样，随时可删。
+ * 键是「角色名」；「name:列名」表示按列名直填（效力这类不参与映射的列）。 */
+const SAMPLE_PAPER = [
+  {
+    title: "民法思维：请求权基础理论体系",
+    author: "王泽鉴",
+    type: "图书",
+    container: "北京大学出版社",
+    place: "北京",
+    year: 2022,
+    pages: "35-48",
+  },
+  {
+    title: "股权转让所得个人所得税政策适用与争议",
+    author: "张伟",
+    type: "期刊文章",
+    container: "税务研究",
+    year: 2023,
+    issue: "第5期",
+    pages: "62-68",
+  },
+  {
+    title: "企业所得税法实施条例释义",
+    author: "国家税务总局所得税司",
+    type: "图书",
+    container: "中国税务出版社",
+    place: "北京",
+    year: 2019,
+    pages: "120-126",
+  },
+];
+const SAMPLE_LAW = [
+  { title: "中华人民共和国企业所得税法", wenhao: "主席令第63号", "name:效力": "现行有效" },
+  { title: "股权转让所得个人所得税管理办法（试行）", wenhao: "国家税务总局公告2014年第67号", "name:效力": "现行有效" },
+];
+
+/** 单元格 value 的写法由列类型决定，写错会被内核静默丢弃 */
+function cellValueFor(keyType, v) {
+  if (v === undefined || v === null || v === "") return null;
+  if (keyType === "block") return { block: { content: String(v) } };
+  if (keyType === "number") {
+    const n = Number(v);
+    if (!isFinite(n)) return null;
+    return { number: { content: n, isNotEmpty: true } };
+  }
+  if (keyType === "select" || keyType === "mSelect") return { mSelect: [{ content: String(v), color: "1" }] };
+  return { text: { content: String(v) } };
+}
+
+function sleep(ms) {
+  return new Promise(function (r) {
+    setTimeout(r, ms);
+  });
+}
+
 
 /* 引注格式默认值：默认行为与 0.3.x 完全一致（GB/T 7714-2015 顺序编码制 + 圈码尾注） */
 const FORMAT_DEFAULTS = {
@@ -983,6 +1039,7 @@ class CiteDB extends siyuan.Plugin {
       '<div class="citeDB-set-row">' +
       '<button class="b3-button b3-button--outline" id="cdb-add">用我已有的数据库</button>' +
       '<button class="b3-button b3-button--outline" id="cdb-test">检查数据源</button>' +
+      '<button class="b3-button b3-button--outline" id="cdb-sample">插入示例数据</button>' +
       "</div>";
     box.querySelectorAll(".citeDB-link").forEach(function (a) {
       a.addEventListener("click", function () {
@@ -1046,32 +1103,172 @@ class CiteDB extends siyuan.Plugin {
           return self.checkSources();
         });
       });
+    const sample = box.querySelector("#cdb-sample");
+    if (sample)
+      sample.addEventListener("click", function () {
+        self.safe(function () {
+          return self.insertSampleData();
+        });
+      });
   }
 
-  /** 逐个读一遍数据源，报行数/失效 */
+  /** 逐个读一遍数据源：能打开吗、映射还对不对、有没有数据。有问题的弹对话框给修复入口 */
   async checkSources() {
     const sources = this.config.sources || [];
     if (!sources.length) {
       siyuan.showMessage("还没有数据源", 3000);
       return;
     }
-    const bad = [];
-    const good = [];
-    for (let i = 0; i < sources.length; i++) {
-      const s = sources[i];
-      try {
-        const avID = await this.resolveAv(s.avID);
-        const view = (await this.api("/api/av/renderAttributeView", { id: avID, pageSize: 1000, page: 1 })).view;
-        const rows = avRows(view, s.map || {});
-        if (!rows.length) bad.push(s.name + "（能打开但没有数据）");
-        else good.push(s.name + " " + rows.length + " 条");
-      } catch (e) {
-        bad.push(s.name + "（打不开：" + ((e && e.message) || e) + "）");
-      }
+    const health = [];
+    for (let i = 0; i < sources.length; i++) health.push(await this.sourceHealth(i));
+    const bad = health.filter(function (h) {
+      return !h.ok || h.stale.length || !h.rows;
+    });
+    if (!bad.length) {
+      siyuan.showMessage(
+        "检查通过：" +
+          health
+            .map(function (h) {
+              return h.name + " " + h.rows + " 条";
+            })
+            .join("、"),
+        7000
+      );
+      return;
     }
-    let msg = good.length ? "正常：" + good.join("、") : "";
-    if (bad.length) msg += (msg ? "；" : "") + "有问题：" + bad.join("、");
-    siyuan.showMessage(msg || "检查完成", 8000, bad.length ? "error" : "");
+    this.showHealthDialog(health);
+  }
+
+  /** 单个数据源体检：stale=映射指向的列已经不在了，fixable=现在能自动认回来的角色 */
+  async sourceHealth(i) {
+    const s = this.config.sources[i] || {};
+    const out = { i: i, name: s.name || "未命名", kind: s.kind, ok: false, rows: 0, cols: 0, stale: [], fixable: [], missing: [], error: "" };
+    const roles = s.kind === "law" ? LAW_ROLES : PAPER_ROLES;
+    try {
+      const avID = await this.resolveAv(s.avID);
+      const keys = await this.avKeys(avID);
+      if (!keys.length) throw new Error("列读不出来（库可能被删了）");
+      out.cols = keys.length;
+      const ids = {};
+      keys.forEach(function (k) {
+        ids[k.id] = 1;
+      });
+      const map = s.map || {};
+      out.stale = roles.filter(function (r) {
+        return map[r] && !ids[map[r]];
+      });
+      const view = (await this.api("/api/av/renderAttributeView", { id: avID, pageSize: 1000, page: 1 })).view;
+      const g = guessMap(avColumns(view));
+      out.missing = roles.filter(function (r) {
+        return !map[r] || out.stale.indexOf(r) >= 0;
+      });
+      out.fixable = out.missing.filter(function (r) {
+        return !!g[r];
+      });
+      out.rows = avRows(view, map).length;
+      out.ok = true;
+    } catch (e) {
+      out.error = (e && e.message) || String(e);
+    }
+    return out;
+  }
+
+  /** 把某个数据源的映射按当前列重认一遍：能用的旧映射保留，失效的按列名补猜 */
+  async repairSourceMap(i) {
+    const s = this.config.sources[i];
+    if (!s) return null;
+    const avID = await this.resolveAv(s.avID);
+    const keys = await this.avKeys(avID);
+    const ids = {};
+    keys.forEach(function (k) {
+      ids[k.id] = 1;
+    });
+    const view = (await this.api("/api/av/renderAttributeView", { id: avID, pageSize: 1, page: 1 })).view;
+    const g = guessMap(avColumns(view));
+    const roles = s.kind === "law" ? LAW_ROLES : PAPER_ROLES;
+    const map = {};
+    let fixed = 0;
+    roles.forEach(function (r) {
+      if (s.map && s.map[r] && ids[s.map[r]]) map[r] = s.map[r];
+      else if (g[r]) {
+        map[r] = g[r];
+        fixed++;
+      }
+    });
+    s.map = map;
+    await this.save();
+    return {
+      fixed: fixed,
+      missing: roles.filter(function (r) {
+        return !map[r];
+      }),
+    };
+  }
+
+  showHealthDialog(health) {
+    const self = this;
+    let rows = "";
+    health.forEach(function (h) {
+      let status = "";
+      let cls = "citeDB-ok";
+      if (!h.ok) {
+        status = "打不开：" + h.error;
+        cls = "citeDB-bad";
+      } else if (h.stale.length) {
+        status = "映射失效：" + h.stale.map(function (r) { return ROLE_LABELS[r] || r; }).join("、");
+        cls = "citeDB-bad";
+      } else if (!h.rows) {
+        status = "库是空的（可插入示例数据）";
+      } else {
+        status = h.rows + " 条";
+      }
+      rows +=
+        '<div class="citeDB-cand" data-i="' + h.i + '">' +
+        '<div class="citeDB-cand-main"><div class="citeDB-cand-name">' + esc(h.name) +
+        '<span class="citeDB-dim"> · ' + (h.kind === "law" ? "脚注库" : "文献库") + " · " + h.cols + " 列</span></div>" +
+        '<div class="citeDB-dim ' + cls + '">' + esc(status) + "</div>" +
+        (h.fixable.length ? '<div class="citeDB-dim">可补回：' + h.fixable.map(function (r) { return ROLE_LABELS[r] || r; }).join("、") + "</div>" : "") +
+        "</div>" +
+        (h.ok && h.fixable.length ? '<button class="b3-button b3-button--outline" data-fix="' + h.i + '">重新识别字段</button>' : "") +
+        "</div>";
+    });
+    const html =
+      '<div class="b3-dialog__content citeDB-panel">' +
+      '<div class="citeDB-set-hint">「映射失效」= 库里的列被改名或删了，正文引注取不到内容。点「重新识别字段」按列名补回来，已对好的字段不动。</div>' +
+      '<div class="citeDB-cands">' + rows + "</div>" +
+      '<div class="citeDB-actions"><button class="b3-button b3-button--cancel" id="cdh-close">关闭</button>' +
+      '<button class="b3-button b3-button--text" id="cdh-recheck">重新检查</button></div></div>';
+    const dialog = new siyuan.Dialog({ title: "数据源检查", content: html, width: "640px" });
+    const root = dialog.element;
+    root.querySelector("#cdh-close").addEventListener("click", function () {
+      dialog.destroy();
+    });
+    root.querySelector("#cdh-recheck").addEventListener("click", function () {
+      dialog.destroy();
+      self.safe(function () {
+        return self.checkSources();
+      });
+    });
+    root.querySelectorAll("[data-fix]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const i = Number(btn.getAttribute("data-fix"));
+        self.safe(async function () {
+          const r = await self.repairSourceMap(i);
+          dialog.destroy();
+          if (!r) return;
+          if (r.missing.length) {
+            siyuan.showMessage(
+              "已补回 " + r.fixed + " 个字段，仍缺：" + r.missing.map(function (x) { return ROLE_LABELS[x] || x; }).join("、") + "，请在「改映射」里手工指定",
+              9000,
+              "error"
+            );
+          } else {
+            siyuan.showMessage("已补回 " + r.fixed + " 个字段，映射完整了", 5000);
+          }
+          if (self.settingRefresh) self.settingRefresh();
+        });
+      });
+    });
   }
 
   /* ---------------- 设置：新建最小库 ---------------- */
@@ -1284,15 +1481,16 @@ class CiteDB extends siyuan.Plugin {
     const roleOf = isLaw ? LAW_COL_ROLE : PAPER_COL_ROLE;
     const pkName = lib[0][0];
     const docID = await this.ensureSourceDoc(notebookID);
-    const avID = makeId();
+    /* 3.8.12 起内核不再按 data-av-id 现造数据库（要等前端渲染），所以自己先写好空库的 json：
+       内核见到文件直接用，插块也是同步的，不会出现「建完读不到字段」。 */
+    const draft = makeId();
+    await this.putAvJson(draft, this.newAvJson(draft, pkName));
     await this.api("/api/block/insertBlock", {
       parentID: docID,
       dataType: "dom",
-      data: '<div data-type="NodeAttributeView" data-av-id="' + avID + '" data-av-type="table"></div>',
+      data: '<div data-type="NodeAttributeView" data-av-id="' + draft + '" data-av-type="table"></div>',
     });
-    await new Promise(function (r) {
-      setTimeout(r, 900);
-    });
+    const avID = await this.materializeAv(draft, docID);
     let keys = await this.avKeys(avID);
     if (!keys.length) throw new Error("数据库没建出来，请重试一次");
     const pk = keys.find(function (k) {
@@ -1369,6 +1567,200 @@ class CiteDB extends siyuan.Plugin {
     } catch (e) {
       const view = (await this.api("/api/av/renderAttributeView", { id: avID, pageSize: 1, page: 1 })).view;
       return avColumns(view);
+    }
+  }
+
+  /** 一个空数据库的 json（只有主键列 + 一个表格视图），先落盘再插块，内核才会直接认 */
+  newAvJson(avID, pkName) {
+    const pkID = makeId();
+    const viewID = makeId();
+    return {
+      spec: 8,
+      id: avID,
+      name: "",
+      keyValues: [
+        {
+          key: { id: pkID, name: pkName || "题名", type: "block", icon: "", desc: "", numberFormat: "", template: "" },
+          values: [],
+        },
+      ],
+      views: [
+        {
+          id: viewID,
+          icon: "",
+          name: "表格",
+          desc: "",
+          hideAttrViewName: false,
+          filters: [],
+          pageSize: 50,
+          type: "table",
+          table: {
+            spec: 0,
+            id: makeId(),
+            showRelationIcon: true,
+            showIcon: true,
+            wrapField: false,
+            columns: [{ id: pkID, wrap: false, hidden: false, pin: false, width: "" }],
+          },
+          itemIds: [],
+          groupCreated: 0,
+          groupFolded: false,
+          groupHidden: 0,
+          groupSort: 0,
+        },
+      ],
+      viewID: viewID,
+    };
+  }
+
+  /** 把 json 传到工作空间（putFile 只收 multipart，不走 fetchSyncPost） */
+  async putAvJson(avID, obj) {
+    const fd = new FormData();
+    fd.append("path", "data/storage/av/" + avID + ".json");
+    fd.append("isDir", "false");
+    fd.append("modTime", String(Date.now()));
+    fd.append("file", new Blob([JSON.stringify(obj)], { type: "application/json" }), "av.json");
+    const headers = {};
+    const token = (siyuan.config && siyuan.config.api && siyuan.config.api.token) || "";
+    if (token) headers.Authorization = "Token " + token;
+    const origin = (globalThis.location && globalThis.location.origin) || "";
+    const r = await fetch(origin + "/api/file/putFile", { method: "POST", headers: headers, body: fd });
+    const j = await r.json();
+    if (!j || (j.code && j.code !== 0)) throw new Error("写数据库文件失败：" + ((j && j.msg) || r.status));
+  }
+
+  /** 插进去的 AV 块 → 真正能读写的 avID。
+   *  3.8.12 起：块一插进去内核就给一个自己的 av-id 并把 json 复制过去，
+   *  所以以「markdown 里那个 id 读得到列」为准，读不到才退回块 id。 */
+  async materializeAv(avID, docID) {
+    let blockID = "";
+    for (let i = 0; i < 12 && !blockID; i++) {
+      const rows = await this.api("/api/query/sql", {
+        stmt: "SELECT id FROM blocks WHERE type = 'av' AND root_id = '" + docID + "' AND markdown LIKE '%" + avID + "%' LIMIT 1",
+      });
+      if (rows && rows.length) blockID = rows[0].id;
+      else await sleep(700);
+    }
+    if (!blockID) throw new Error("数据库块没建出来，请重试一次");
+    let canonical = avID;
+    for (let i = 0; i < 15; i++) {
+      const rows = await this.api("/api/query/sql", { stmt: "SELECT markdown FROM blocks WHERE id = '" + blockID + "'" });
+      const m = rows && rows[0] && /data-av-id="([^"]+)"/.exec(rows[0].markdown || "");
+      const declared = (m && m[1]) || "";
+      if (declared && (await this.avKeys(declared)).length) {
+        canonical = declared;
+        break;
+      }
+      if ((await this.avKeys(canonical)).length && i > 3) break;
+      await sleep(700);
+    }
+    if (!(await this.avKeys(canonical)).length) throw new Error("数据库没建出来，请重试一次");
+    return canonical;
+  }
+
+  /** avID → 承载它的那个 AV 块 id（addAttributeViewBlocks 要这个，不是 avID） */
+  async avBlockID(avID) {
+    const rows = await this.api("/api/query/sql", {
+      stmt:
+        "SELECT id FROM blocks WHERE type = 'av' AND markdown LIKE '%data-av-id=\"" +
+        avID +
+        "\"%' LIMIT 1",
+    });
+    return rows && rows[0] ? rows[0].id : "";
+  }
+
+  /** 读工作空间里的 json 文件（/api/file/getFile 直接返回内容，不是 {code,data}） */
+  async fileJson(path) {
+    const r = await siyuan.fetchSyncPost("/api/file/getFile", { path: path });
+    if (!r || (r.code && r.code !== 0)) throw new Error((r && (r.msg || r.code)) || "读文件失败");
+    return r;
+  }
+
+  /** 往某个数据源里追加记录（示例数据用）。返回条数。 */
+  async addSampleRows(src, rows) {
+    const avID = await this.resolveAv(src.avID);
+    const blockID = await this.avBlockID(avID);
+    if (!blockID) throw new Error("找不到数据库块（可能已被删）");
+    const keys = await this.avKeys(avID);
+    const byRole = {};
+    const byName = {};
+    keys.forEach(function (k) {
+      byName[k.name] = k;
+    });
+    Object.keys(src.map || {}).forEach(function (role) {
+      const hit = keys.filter(function (k) {
+        return k.id === src.map[role];
+      })[0];
+      if (hit) byRole[role] = hit;
+    });
+    if (!byRole.title) throw new Error("还没对「题名」这一列");
+    const srcs = rows.map(function () {
+      return { id: makeId(), isDetached: true };
+    });
+    await this.api("/api/av/addAttributeViewBlocks", { avID: avID, blockID: blockID, srcs: srcs });
+    await sleep(600);
+    const file = await this.fileJson("/data/storage/av/" + avID + ".json");
+    const pkKey = ((file.keyValues || []).filter(function (k) {
+      return k.key.id === byRole.title.id;
+    })[0] || {}).values || [];
+    const added = pkKey.slice(-rows.length);
+    if (added.length < rows.length) throw new Error("行没建出来（" + added.length + "/" + rows.length + "）");
+    for (let i = 0; i < rows.length; i++) {
+      const itemID = added[i].blockID;
+      const row = rows[i];
+      const cols = Object.keys(row);
+      for (let j = 0; j < cols.length; j++) {
+        const k = cols[j];
+        const key = k.indexOf("name:") === 0 ? byName[k.slice(5)] : byRole[k];
+        if (!key) continue;
+        const value = cellValueFor(key.type, row[k]);
+        if (!value) continue;
+        await this.api("/api/av/setAttributeViewBlockAttr", { avID: avID, keyID: key.id, itemID: itemID, value: value });
+      }
+    }
+    return rows.length;
+  }
+
+  /** 一键插入示例数据：3 条文献 + 2 条法规（哪类数据源在就插哪类） */
+  async insertSampleData() {
+    const self = this;
+    const sources = this.config.sources || [];
+    const paper = sources.filter(function (s) {
+      return s.kind === "paper";
+    })[0];
+    const law = sources.filter(function (s) {
+      return s.kind === "law";
+    })[0];
+    if (!paper && !law) {
+      siyuan.showMessage("还没有数据源：先在设置里「新建文献库/脚注库」，或用「用我已有的数据库」绑一个", 7000);
+      return;
+    }
+    const parts = [];
+    if (paper) parts.push("文献库「" + paper.name + "」3 条");
+    if (law) parts.push("脚注库「" + law.name + "」2 条");
+    if (!window.confirm("会往" + parts.join("、") + "里各加几条示例记录，随时可以在库里删掉。继续？")) return;
+    let n = 0;
+    const errs = [];
+    if (paper) {
+      try {
+        n += await self.addSampleRows(paper, SAMPLE_PAPER);
+      } catch (e) {
+        errs.push("文献库：" + ((e && e.message) || e));
+      }
+    }
+    if (law) {
+      try {
+        n += await self.addSampleRows(law, SAMPLE_LAW);
+      } catch (e) {
+        errs.push("脚注库：" + ((e && e.message) || e));
+      }
+    }
+    if (errs.length) siyuan.showMessage("示例数据没插全：" + errs.join("；"), 9000, "error");
+    else siyuan.showMessage("已插入 " + n + " 条示例数据，在「引注数据源」文档里能看到，试用完可以直接删", 7000);
+    try {
+      if (self.settingRefresh) self.settingRefresh();
+    } catch (e) {
+      /* 不在设置页里时没有可刷新的容器，忽略 */
     }
   }
 
@@ -1529,15 +1921,22 @@ class CiteDB extends siyuan.Plugin {
       })) || [];
     const out = [];
     const seen = {};
-    avs.forEach(function (a) {
+    for (let i = 0; i < avs.length; i++) {
+      const a = avs[i];
       const m = a.markdown && /data-av-id="([^"]+)"/.exec(a.markdown);
-      const avID = (m && m[1]) || a.id;
-      if (seen[avID]) return;
+      const declared = (m && m[1]) || a.id;
+      /* 3.8.12 起新建的库真正的实例落在「块 id」上，markdown 里的 av-id 是内核另给的，
+         那个 id 只有个空壳。所以按「哪个 id 读得到列」来定，不能只看 markdown。 */
+      let avID = declared;
+      if (!(await this.avKeys(avID)).length) avID = a.id;
+      if (!(await this.avKeys(avID)).length) continue;
+      if (seen[avID]) continue;
       seen[avID] = 1;
       out.push({ avID: avID, docName: a.docName || a.id });
-    });
+    }
     return out;
   }
+
 
   /** 加 / 改一个「自己的库」：手动对字段，每个字段都显示库里第一行的真实值，
    *  底部实时预览最终引注文字。index 为 null 表示新增。 */
@@ -2577,4 +2976,7 @@ CiteDB.__test = {
   authorShort: authorShort,
   refLabelOf: refLabelOf,
   esc: esc,
+  cellValueFor: cellValueFor,
+  SAMPLE_PAPER: SAMPLE_PAPER,
+  SAMPLE_LAW: SAMPLE_LAW,
 };

@@ -35,7 +35,10 @@ Settings → Marketplace → Downloaded → CiteDB → gear:
 | You already have one | "Use my own database" → pick the view → map fields; each field shows a real value from the first row and previews the citation text live |
 | A `.sy` template from someone else | Drop it into any notebook → "Import from template / detect existing"; columns are matched by name |
 
-Paper and statute libraries are configured separately, and you can have several of each. "Move up" controls search order; "Check data sources" reports missing or empty views.
+Paper and statute libraries are configured separately, and you can have several of each. "Move up" controls search order.
+
+- **Insert sample data**: one click adds 3 real paper entries and 2 statute entries, so you can see how citations look right after install; delete them from the library when done.
+- **Check data sources**: per-library health check for "cannot open", "mapping broken (columns renamed or removed)" and "empty library"; a broken mapping can be re-detected by column name in one click, keeping the fields you already matched.
 
 ![settings](assets/settings.png)
 

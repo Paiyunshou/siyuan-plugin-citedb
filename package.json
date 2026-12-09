@@ -1,6 +1,6 @@
 {
   "name": "siyuan-plugin-citedb",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Insert citations from SiYuan databases (attribute views) and auto-build a bibliography, with statute endnotes and three marker styles.",
   "author": "Paiyunshou",
   "license": "MIT",

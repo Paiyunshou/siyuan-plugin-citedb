@@ -201,6 +201,47 @@ eq(T.refLabelOf({ n: 3, author: "", year: "2020" }, "authoryear"), "[3]", "没�
 eq(T.refLabelOf({ n: 3, author: "贾宁", year: "2020" }, "sup"), "[3]", "上标样式用编号");
 eq(T.refLabelOf({ n: 3, author: "贾宁", year: "2020" }, "inline"), "[3]", "行内样式用编号");
 
+/* ---- 4.6 示例数据的单元格写法 ---- */
+console.log("[4.6] 示例数据 / 单元格 value");
+eq(JSON.stringify(T.cellValueFor("block", "民法思维")), JSON.stringify({ block: { content: "民法思维" } }), "block 列：题名");
+eq(JSON.stringify(T.cellValueFor("text", "王泽鉴")), JSON.stringify({ text: { content: "王泽鉴" } }), "text 列：作者");
+eq(JSON.stringify(T.cellValueFor("number", 2022)), JSON.stringify({ number: { content: 2022, isNotEmpty: true } }), "number 列：年份");
+eq(JSON.stringify(T.cellValueFor("select", "图书")), JSON.stringify({ mSelect: [{ content: "图书", color: "1" }] }), "select 列：文献类型");
+eq(T.cellValueFor("text", ""), null, "空值不写单元格");
+eq(T.cellValueFor("number", "不是数字"), null, "非数字不写年份");
+eq(T.SAMPLE_PAPER.length, 3, "文献示例 3 条");
+eq(T.SAMPLE_LAW.length, 2, "法规示例 2 条");
+eq(
+  T.SAMPLE_PAPER.every(function (r) {
+    return !!r.title;
+  }),
+  true,
+  "每条示例都有题名"
+);
+eq(
+  T.SAMPLE_LAW.every(function (r) {
+    return !!r.title && !!r.wenhao;
+  }),
+  true,
+  "每条法规示例都有名 + 文号"
+);
+/* 示例里用到的角色必须是真实存在的数据源角色（防止把列名当角色写） */
+const PAPER_ROLE_SET = { title: 1, author: 1, type: 1, container: 1, place: 1, year: 1, issue: 1, pages: 1, translator: 1, subtitle: 1 };
+const badRole = [];
+T.SAMPLE_PAPER.forEach(function (r) {
+  Object.keys(r).forEach(function (k) {
+    if (k.indexOf("name:") !== 0 && !PAPER_ROLE_SET[k]) badRole.push(k);
+  });
+});
+eq(badRole.join(","), "", "文献示例没有非法角色");
+const lawBad = [];
+T.SAMPLE_LAW.forEach(function (r) {
+  Object.keys(r).forEach(function (k) {
+    if (k.indexOf("name:") !== 0 && k !== "title" && k !== "wenhao") lawBad.push(k);
+  });
+});
+eq(lawBad.join(","), "", "法规示例没有非法角色");
+
 /* ---- 5. 配置迁移 ---- */
 console.log("[5] 配置迁移");
 const v1 = { version: 1, sources: [{ name: "旧库", avID: "20240101000000-abcdefg", kind: "law", map: { title: "k1", wenhao: "k2" } }] };

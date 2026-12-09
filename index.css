@@ -110,3 +110,7 @@
 .citeDB-cand-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .citeDB-cand select { flex: 0 0 108px; }
 .citeDB-cand input.citeDB-set-title { flex: 0 0 150px; }
+/* 数据源体检：正常/有问题的状态色 */
+.citeDB-ok { color: var(--b3-theme-on-surface); }
+.citeDB-bad { color: var(--b3-theme-error, #d23f31); opacity: .95; }
+.citeDB-cand .citeDB-dim.citeDB-ok { opacity: .6; }
